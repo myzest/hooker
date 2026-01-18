@@ -36,9 +36,30 @@ function getNowTime() {
 }
 
 function getPackageName() {
-    var currentApplication = Java.use('android.app.ActivityThread').currentApplication();
-    var context = currentApplication.getApplicationContext();
-    return context.getPackageName();
+    try {
+        var ActivityThread = Java.use('android.app.ActivityThread');
+        var app = ActivityThread.currentApplication();
+        if (app) return app.getPackageName();
+    } catch (_) {}
+    try {
+        var ActivityThread2 = Java.use('android.app.ActivityThread');
+        var pkg = ActivityThread2.currentPackageName();
+        if (pkg) return pkg;
+    } catch (_) {}
+    try {
+        var AppGlobals = Java.use('android.app.AppGlobals');
+        var initialPkg = AppGlobals.getInitialPackage();
+        if (initialPkg) return initialPkg;
+    } catch (_) {}
+    try {
+        var FileReader = Java.use('java.io.FileReader');
+        var BufferedReader = Java.use('java.io.BufferedReader');
+        var r = BufferedReader.$new(FileReader.$new('/proc/self/cmdline'));
+        var line = r.readLine();
+        r.close();
+        if (line) return line.replace(/\0/g, '');
+    } catch (_) {}
+    return 'unknown';
 };
 
 function newMethodBeat(text, executor) {
