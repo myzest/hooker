@@ -503,20 +503,35 @@ def _init_frida_device():
 
 _init_frida_device()
 
+def _kill_monkey():
+    try:
+        run_su_command("pkill -f monkey", not_read=True)
+    except Exception:
+        pass
+
+def _resolve_main_activity(package_name):
+    result = adb_device.shell(f"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER -a android.intent.action.MAIN {package_name} 2>/dev/null | tail -n 1").strip()
+    if result and package_name in result:
+        return result
+    shell_result = adb_device.shell(f"dumpsys package {package_name} | grep -A 1 MAIN | grep -E '{package_name}/|{package_name}\\.' | head -n 1").strip()
+    m = re.search(r"\\s+([^\\s]+)\\s+filter", shell_result)
+    if m:
+        return m.group(1)
+    return None
+
 def start_app(package_name):
     global current_identifier_pid
-    shell_result = adb_device.shell(f"dumpsys package {package_name} | grep -A 1 MAIN | grep {package_name}").strip()
-    m = re.search(r"\s+([^\s]+)\s+filter", shell_result)
-    if m:
-        main_activity = m.group(1)
-        #print(f"am start -n {main_activity}")
+    _kill_monkey()
+    main_activity = _resolve_main_activity(package_name)
+    if main_activity:
         adb_device.shell(f"am start -n {main_activity}")
     else:
-        adb_device.shell(f"monkey -p {package_name} -c android.intent.category.LAUNCHER 1")
+        adb_device.shell(f"monkey -p {package_name} --pct-appswitch 100 --pct-touch 0 --pct-motion 0 --pct-trackball 0 --pct-nav 0 --pct-majornav 0 --pct-syskeys 0 -c android.intent.category.LAUNCHER 1")
     for j in range(100):
         time.sleep(0.5)
         if package_name in adb_device.shell("dumpsys activity activities | grep mResumedActivity"):
             break
+    _kill_monkey()
     apps = frida_device.enumerate_applications()
     for app in sorted(apps, key=lambda x: x.pid or 0):
         if app.pid != 0 and app.identifier == package_name:
@@ -571,13 +586,16 @@ def ensure_app_in_foreground(package_name):
             info(f"✅ App {package_name} is already in the foreground")
         else:
             info(f"📲 App {package_name} is running in the background, bringing it to the foreground...")
-            # 通过 am 启动主 Activity，会自动 bring 到前台
-            adb_device.shell(f"monkey -p {package_name} -c android.intent.category.LAUNCHER 1")
-            #print("proc_map[package_name][1]", proc_map[package_name][1])
+            _kill_monkey()
+            main_activity = _resolve_main_activity(package_name)
+            if main_activity:
+                adb_device.shell(f"am start -n {main_activity}")
+            else:
+                adb_device.shell(f"monkey -p {package_name} --pct-appswitch 100 --pct-touch 0 --pct-motion 0 --pct-trackball 0 --pct-nav 0 --pct-majornav 0 --pct-syskeys 0 -c android.intent.category.LAUNCHER 1")
+            _kill_monkey()
         return proc_map[package_name][0], proc_map[package_name][1], version_name, appinstall_path, appinstall_path_apkfilename, uid
     else:
         info(f"🚀 App {package_name} is not running, starting it now...")
-        #adb_device.shell(f"monkey -p {package_name} -c android.intent.category.LAUNCHER 1")
         app_pid, app_name = start_app(package_name)
         return app_pid, app_name, version_name, appinstall_path, appinstall_path_apkfilename, uid
 
@@ -2162,4 +2180,3 @@ while True:
     except (EOFError, KeyboardInterrupt):
         sys.exit(2);
     
-
